@@ -12,17 +12,32 @@ if (!existsSync(lockFolder)) {
 }
 
 const seconds = 1000;
-const minutes = 60*seconds;
-const hours = 60*minutes;
+const minutes = 60 * seconds;
+const hours = 60 * minutes;
 
 export default class LockFile implements Disposable {
 
+    static lock(
+        someKey: string,
+        timeout = 2 * hours,
+        interval = 3000,
+        throwOnFail = true,
 
-    static async lock(someKey: string, timeout = 2 * hours, interval = 3000, throwOnFail = true) {
+    ) {
+        return this.lockSlot(someKey, 1, { timeout, interval, throwOnFail })
+    }
+
+    static async lockSlot(
+        someKey: string,
+        maxLocks = 1,
+        {
+            timeout = 2 * hours,
+            interval = 3000,
+            throwOnFail = true,
+        } = {}
+    ) {
         const sha256 = createHash("sha256");
         const hash = sha256.update(someKey).digest("hex");
-
-        const lockFile = join(lockFolder, hash + ".lock");
 
         let now = Date.now();
         const till = now + timeout;
@@ -30,36 +45,39 @@ export default class LockFile implements Disposable {
         let lastError = null as Error;
 
         do {
+            for (let i = 0; i < maxLocks; i++) {
+                const lockFile = join(lockFolder, `${hash}-${i}.lock`);
 
-            try {
-                // check if it exists..
-                if (!existsSync(lockFile)) {
-                    // create and return..
-                    return new LockFile(lockFile);
-                }
+                try {
+                    // Check if this slot is free
+                    if (!existsSync(lockFile)) {
+                        return new LockFile(lockFile);
+                    }
 
-                const stat = statSync(lockFile);
-                const past = now - 15000;
-                if(stat.mtimeMs < past) {
-                    // it is dead...
-                    unlinkSync(lockFile);
+                    const stat = statSync(lockFile);
+                    const past = now - 15000;
+                    if (stat.mtimeMs < past) {
+                        // Slot is dead: delete and immediately claim it
+                        unlinkSync(lockFile);
+                        return new LockFile(lockFile);
+                    }
+                } catch (error) {
+                    // If another process grabbed this slot simultaneously (EEXIST) or deleted it (ENOENT),
+                    // record the error and let the for-loop try the next index (i + 1)
+                    lastError = error;
                 }
-            } catch (error){
-                // do nothing
-                lastError = error;
-                // console.error(error);
             }
+
             await sleep(interval);
             now = Date.now();
-        }while(now < till);
+        } while (now < till);
 
         if (throwOnFail) {
             lastError ??= new TimeoutError("lock timed out");
-            throw new Error(`Could not acquire lock ${lockFile}, Reason: ${lastError?.stack ?? lastError?.toString()}`);
+            throw new Error(`Could not acquire lock for ${someKey} (maxLocks: ${maxLocks}), Reason: ${lastError?.stack ?? lastError?.toString()}`);
         }
 
         return {
-
             locked: false,
             timer: void 0,
 
@@ -72,11 +90,10 @@ export default class LockFile implements Disposable {
     timer: any;
     public locked: any;
 
-    constructor(private readonly lockFile) {
+    constructor(private readonly lockFile: string) {
+        writeFileSync(lockFile, "locked", { flag: "wx", flush: true });
 
         this.locked = true;
-
-        writeFileSync(lockFile, "locked", {  flag :"wx", flush: true });
 
         this.timer = setInterval(() => {
             try {
@@ -86,16 +103,19 @@ export default class LockFile implements Disposable {
                 // do nothing
             }
         }, 1000);
+
+        this.timer.unref();
     }
 
     [Symbol.dispose]() {
         try {
             clearInterval(this.timer);
-            unlinkSync(this.lockFile);
+            if (existsSync(this.lockFile)) {
+                unlinkSync(this.lockFile);
+            }
         } catch (error) {
             // ignore error...
             console.error(error);
         }
     }
-
 }
