@@ -8,10 +8,10 @@ import ensureDir from "../core/FileApi.js";
 import TempFolder from "../core/TempFolder.js";
 import { LocalFile } from "../core/LocalFile.js";
 import { spawnPromise } from "./spawnPromise.js";
-import LockFile from "./LockFile.js";
 import sleep from "../sleep.js";
 import RunOnce from "../core/RunOnce.js";
 import { toKMBString } from "../core/NumberFormats.js";
+import FileLock from "../core/FileLock.js";
 
 const doNothing = () => void 0;
 
@@ -121,7 +121,7 @@ export default class BaseDiskCache {
     async clear() {
         try {
             const path = this.root;
-            using _lock = await LockFile.lock(`df-clear:${path}`);
+            using _lock = await FileLock.lock(`df-clear:${path}`);
             if (!existsSync(path)) {
                 return;
             }
@@ -136,7 +136,7 @@ export default class BaseDiskCache {
 
     async clearFolder(path: string) {
         try {
-            using _lock = await LockFile.lock(`df-clear:${path}`);
+            using _lock = await FileLock.lock(`df-clear:${path}`);
             path = join(this.root, path);
             if (!existsSync(path)) {
                 return;
@@ -180,7 +180,7 @@ export default class BaseDiskCache {
                 return new LocalFile(path, void 0, void 0, doNothing);
             }
 
-            using _lock = await LockFile.lock(`df:${path}`);
+            using _lock = await FileLock.lock(`df:${path}`);
 
             if (existsSync(path)) {
                 return new LocalFile(path, void 0, void 0, doNothing);

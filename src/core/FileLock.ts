@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { existsSync, mkdirSync, unlinkSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import sleep from "../sleep.js";
-import TimeoutError from "../core/TimeoutError.js";
+import TimeoutError from "./TimeoutError.js";
 
 const lockFolder = join("/tmp", "locks");
 
@@ -15,7 +15,7 @@ const seconds = 1000;
 const minutes = 60 * seconds;
 const hours = 60 * minutes;
 
-export default class LockFile implements Disposable {
+export default class FileLock implements Disposable {
 
     static lock(
         someKey: string,
@@ -51,7 +51,7 @@ export default class LockFile implements Disposable {
                 try {
                     // Check if this slot is free
                     if (!existsSync(lockFile)) {
-                        return new LockFile(lockFile);
+                        return new FileLock(lockFile);
                     }
 
                     const stat = statSync(lockFile);
@@ -59,7 +59,7 @@ export default class LockFile implements Disposable {
                     if (stat.mtimeMs < past) {
                         // Slot is dead: delete and immediately claim it
                         unlinkSync(lockFile);
-                        return new LockFile(lockFile);
+                        return new FileLock(lockFile);
                     }
                 } catch (error) {
                     // If another process grabbed this slot simultaneously (EEXIST) or deleted it (ENOENT),
