@@ -42,6 +42,16 @@ export default class TempFolder implements Disposable {
         }
     }
 
+    createTempFile(suffix = "file.dat") {
+        for(;;) {
+            const name = `${Date.now().toString(36)}-${suffix}`;
+            if(existsSync(name)) {
+                continue;
+            }
+            return new LocalFile(join(this.folder, name), name, void 0, () => void 0);
+        }
+    }
+
     async *read() {
         for(const f of await fsp.readdir(this.folder, { recursive: true, withFileTypes: true })) {
             if (f.isDirectory()) {
