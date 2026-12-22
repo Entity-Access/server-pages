@@ -1,5 +1,5 @@
 /* eslint-disable no-console */
-import fsp, { opendir, rm, rmdir, stat, unlink } from "node:fs/promises";
+import fsp, { open, opendir, rm, rmdir, stat, unlink } from "node:fs/promises";
 import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname, join, parse } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -12,6 +12,7 @@ import sleep from "../sleep.js";
 import RunOnce from "../core/RunOnce.js";
 import { toKMBString } from "../core/NumberFormats.js";
 import FileLock from "../core/FileLock.js";
+import { newID } from "../core/newID.js";
 
 const doNothing = () => void 0;
 
@@ -50,6 +51,19 @@ export interface IDiskCacheContainer {
 //     }
 
 // }
+
+export async function createFileIfNotExists(filePath) {
+  try {
+    const handle = await open(filePath, 'wx');
+    await handle.close();
+    return filePath;
+  } catch (err) {
+    if (err.code === 'EEXIST') {
+      return null;
+    }
+    throw err;
+  }
+}
 
 export default class BaseDiskCache {
 
@@ -93,6 +107,17 @@ export default class BaseDiskCache {
         const lf = new LocalFile(path, fileName, mimeType, () => this.deleteFolder(folder));
         ensureDir(dirname(lf.path));
         return lf;
+    }
+
+    async createDisposableTempFile(suffix: string = "f.dat", mimeType?: string) {
+        for(;;) {
+            const filePath = join(this.root, `${newID()}-${suffix}`);
+            const fp = await createFileIfNotExists(filePath);
+            if(!fp) {
+                continue;
+            }
+            return new LocalFile(fp, suffix, mimeType, () => fsp.unlink(fp).catch(console.error));
+        }
     }
 
     create(fileName: string, mimeType?: string) {
