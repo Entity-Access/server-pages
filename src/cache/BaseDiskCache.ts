@@ -110,6 +110,10 @@ export default class BaseDiskCache {
     }
 
     async createDisposableTempFile(suffix: string = "f.dat", mimeType?: string) {
+        const len = suffix.length + 16 + this.root.length;
+        if(len > 255) {
+            suffix = suffix.substring(suffix.length-200);
+        }
         for(;;) {
             const filePath = join(this.root, `${newID()}-${suffix}`);
             const fp = await createFileIfNotExists(filePath);
