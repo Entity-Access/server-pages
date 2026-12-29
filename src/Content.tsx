@@ -160,7 +160,7 @@ export class TextEventStreamResult extends Content {
         (res as ServerResponse<IncomingMessage>).writeHead(this.status, this.headers);
         for await(const item of new KeepAliveAsyncIterator(this.events, { signal: res.request.signal })) {
             const text = typeof item === "string" ? item : "";
-            await new Promise<void>((resolve, reject) => res.write(text, (e) => e ? reject(e) : resolve()));
+            await new Promise<void>((resolve, reject) => res.write(text + "\r\n", (e) => e ? reject(e) : resolve()));
         }
     }
 }
@@ -178,7 +178,7 @@ export class JsonEventStreamResult extends Content {
 
         for await(const item of new KeepAliveAsyncIterator(this.events, { signal: res.request.signal })) {
             const text = JSON.stringify(item);
-            await new Promise<void>((resolve, reject) => res.write(text, (e) => e ? reject(e) : resolve()));
+            await new Promise<void>((resolve, reject) => res.write(text + "\r\n", (e) => e ? reject(e) : resolve()));
         }
     }
 }
