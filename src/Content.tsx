@@ -96,7 +96,7 @@ export default class Content {
         return new TextEventStreamResult(events, status, headers)
     }
 
-    static objectEventSource(events: AsyncGenerator<string>, status = 200, headers = void 0 as OutgoingHttpHeaders) {
+    static objectEventSource(events: AsyncGenerator<any>, status = 200, headers = void 0 as OutgoingHttpHeaders) {
         return new JsonEventStreamResult(events, status, headers)
     }
 
