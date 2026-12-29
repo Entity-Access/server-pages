@@ -161,12 +161,12 @@ export class EventSourceResult extends Content {
             last = last.then(() => new Promise<void>((resolve, reject) => res.write(data, (e) => e ? reject(e) : resolve())));
 
         const t = setInterval(() => 
-            write(`event:ping\ndata:ping\r\n`)
+            write(`event:ping\ndata:ping\n\n`)
         , 15000);
 
         try {
             for await(const item of this.events) {
-                const text = `event: ${item.event ?? "message"}\ndata:${JSON.stringify(item.data)}\r\n`
+                const text = `event: ${item.event ?? "message"}\ndata:${JSON.stringify(item.data)}\n\n`
                 write(text);
             }
         } finally {
