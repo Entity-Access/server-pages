@@ -92,12 +92,8 @@ export default class Content {
         return this.text(JSON.stringify(m), { status, headers, contentType: "application/json"});
     }
 
-    static textEventSource(events: AsyncGenerator<string>, status = 200, headers = void 0 as OutgoingHttpHeaders) {
-        return new TextEventStreamResult(events, status, headers)
-    }
-
-    static objectEventSource(events: AsyncGenerator<any>, status = 200, headers = void 0 as OutgoingHttpHeaders) {
-        return new JsonEventStreamResult(events, status, headers)
+    static eventSourceResult(events: AsyncGenerator<{ id?, event?, data }>, status = 200, headers = void 0 as OutgoingHttpHeaders) {
+        return new EventSourceResult(events, status, headers)
     }
 
     static text(
@@ -148,26 +144,9 @@ export class StatusResult extends Content {
     }
 }
 
-export class TextEventStreamResult extends Content {
+export class EventSourceResult extends Content {
 
-    constructor(private events: AsyncGenerator<string>, status = 200, headers: OutgoingHttpHeaders = {}) {
-        headers["content-type"] = "text/event-stream";
-        super({ reader: null, status, headers });
-    }
-
-    async send(res: WrappedResponse, user?: SessionUser) {
-        res.socket.setNoDelay(true);
-        (res as ServerResponse<IncomingMessage>).writeHead(this.status, this.headers);
-        for await(const item of new KeepAliveAsyncIterator(this.events, { signal: res.request.signal })) {
-            const text = typeof item === "string" ? item : "";
-            await new Promise<void>((resolve, reject) => res.write(text + "\r\n", (e) => e ? reject(e) : resolve()));
-        }
-    }
-}
-
-export class JsonEventStreamResult extends Content {
-
-    constructor(private events: AsyncGenerator<any>, status = 200, headers: OutgoingHttpHeaders = {}) {
+    constructor(private events: AsyncGenerator<{ id?, event?, data }>, status = 200, headers: OutgoingHttpHeaders = {}) {
         headers["content-type"] = "text/event-stream";
         super({ reader: null, status, headers });
     }
@@ -176,9 +155,22 @@ export class JsonEventStreamResult extends Content {
         res.socket.setNoDelay(true);
         (res as ServerResponse<IncomingMessage>).writeHead(this.status, this.headers);
 
-        for await(const item of new KeepAliveAsyncIterator(this.events, { signal: res.request.signal })) {
-            const text = JSON.stringify(item);
-            await new Promise<void>((resolve, reject) => res.write(text + "\r\n", (e) => e ? reject(e) : resolve()));
+        let last: Promise<any> = Promise.resolve(0);
+
+        const write = (data) => 
+            last = last.then(() => new Promise<void>((resolve, reject) => res.write(data, (e) => e ? reject(e) : resolve())));
+
+        const t = setInterval(() => 
+            write(`event:ping\ndata:ping\r\n`)
+        , 15000);
+
+        try {
+            for await(const item of this.events) {
+                const text = `event: ${item.event ?? "message"}\ndata:${JSON.stringify(item.data)}\r\n`
+                write(text);
+            }
+        } finally {
+            clearInterval(t);
         }
     }
 }
