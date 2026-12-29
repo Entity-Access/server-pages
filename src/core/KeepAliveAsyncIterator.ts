@@ -1,3 +1,5 @@
+import sleep from "../sleep.js";
+
 export class Ping {
   toString(): string {
     return '';
@@ -8,162 +10,109 @@ export class Ping {
   }
 }
 
-const TIMEOUT = Symbol('timeout');
-const ABORTED = Symbol('aborted');
-
 export class KeepAliveAsyncIterator<
   T,
   TReturn = any,
   TNext = unknown
 > implements AsyncIterableIterator<T | Ping, TReturn, TNext> {
-  private readonly iterator: AsyncIterator<T, TReturn, TNext>;
-  private readonly intervalMs: number;
-  private readonly signal?: AbortSignal;
-  private nextPromise: Promise<IteratorResult<T, TReturn>> | null = null;
-  private done = false;
 
+  private readonly timer: any;
+  private readonly signal?: AbortSignal;
+
+  private pendingResolve;
+  private pendingReject;
+  
+  private closed = false;
+
+  private readonly onAborted = () => {
+    const reject = this.pendingReject;
+    this.dispose(); // 3. Clean up timer & listener on abort
+    reject?.(new Error("Aborted"));
+  };
+  
   constructor(
-    source: AsyncIterable<T, TReturn, TNext> | AsyncIterator<T, TReturn, TNext>,
+    source: AsyncGenerator<T, TReturn, TNext>,
     {
         intervalMs = 15_000,
         signal = void 0 as AbortSignal
     } = {}
   ) {
-    this.iterator =
-      Symbol.asyncIterator in source
-        ? source[Symbol.asyncIterator]()
-        : source;
-    this.intervalMs = intervalMs;
+
+    if(signal?.aborted) {
+        throw new Error("Aborted");
+    }
+
     this.signal = signal;
+    signal?.addEventListener("abort", this.onAborted);
 
-    // Handle pre-aborted signals immediately
-    if (this.signal?.aborted) {
-      this.done = true;
-      void this.cleanupSource();
-    } else {
-      this.signal?.addEventListener('abort', this.onAbort, { once: true });
-    }
+    const ping = new Ping();
+
+    this.timer = setInterval(() => {
+        this.pendingResolve?.({ value: ping, done: false });
+        this.pendingResolve = null;
+    }, intervalMs);
+
+    (async () => {
+        for await(const item of source) {
+            while(!this.closed && !this.pendingResolve) {
+                await sleep(1000);
+            }
+            if (this.closed || !this.pendingResolve) return;
+            const { pendingResolve } = this;
+            this.pendingResolve = null;
+            pendingResolve({ value: item, done: false });
+        }
+
+        while(!this.closed && !this.pendingResolve) {
+            await sleep(1000);
+        }
+        if (this.closed || !this.pendingResolve) return;
+        const { pendingResolve } = this;
+        this.pendingResolve = null;
+        this.dispose();
+        pendingResolve({ value: void 0, done: true });
+
+    })().catch((err) => {
+      const reject = this.pendingReject;
+      this.dispose();
+      reject?.(err);
+    });
   }
 
-  get aborted(): boolean {
-    return this.signal?.aborted ?? false;
-  }
-
-  private onAbort = (): void => {
-    if (!this.done) {
-      this.done = true;
-      this.nextPromise = null;
-      void this.cleanupSource();
-    }
-  };
-
-  private async cleanupSource(): Promise<void> {
-    this.signal?.removeEventListener('abort', this.onAbort);
-    if (typeof this.iterator.return === 'function') {
-      try {
-        await this.iterator.return();
-      } catch {
-        // Ignore cleanup errors on abort
-      }
-    }
+  dispose() {
+    this.closed = true;
+    clearInterval(this.timer);
+    this.signal?.removeEventListener("abort", this.onAborted);
   }
 
   [Symbol.asyncIterator](): AsyncIterableIterator<T | Ping, TReturn, TNext> {
     return this;
   }
 
-  async next(...args: [] | [TNext]): Promise<IteratorResult<T | Ping, TReturn>> {
-    if (this.done || this.aborted) {
-      this.done = true;
-      return { value: undefined as TReturn, done: true };
+  next(...args: [] | [TNext]) {
+
+     if (this.signal?.aborted) {
+      return Promise.reject(new Error("Aborted"));
+    }
+    if (this.closed) {
+      return Promise.resolve({ value: void 0, done: true });
     }
 
-    if (!this.nextPromise) {
-      this.nextPromise = this.iterator.next(...args);
-    }
-
-    let timerId: ReturnType<typeof setTimeout> | undefined;
-    let onAbortRace: (() => void) | undefined;
-
-    const timeoutPromise = new Promise<typeof TIMEOUT>((resolve) => {
-      timerId = setTimeout(() => resolve(TIMEOUT), this.intervalMs);
+    return new Promise<IteratorResult<T|Ping>>((resolve, reject) => {
+        this.pendingResolve = resolve;
+        this.pendingReject = reject;
     });
-
-    const racers: Promise<
-      IteratorResult<T, TReturn> | typeof TIMEOUT | typeof ABORTED
-    >[] = [this.nextPromise, timeoutPromise];
-
-    if (this.signal) {
-      racers.push(
-        new Promise<typeof ABORTED>((resolve) => {
-          if (this.signal!.aborted) {
-            resolve(ABORTED);
-            return;
-          }
-          onAbortRace = () => resolve(ABORTED);
-          this.signal!.addEventListener('abort', onAbortRace, { once: true });
-        })
-      );
-    }
-
-    try {
-      const result = await Promise.race(racers);
-
-      if (result === ABORTED) {
-        this.done = true;
-        this.nextPromise = null;
-        return { value: undefined as TReturn, done: true };
-      }
-
-      if (result === TIMEOUT) {
-        return { value: new Ping(), done: false };
-      }
-
-      this.nextPromise = null;
-
-      if (result.done) {
-        this.done = true;
-        this.signal?.removeEventListener('abort', this.onAbort);
-      }
-
-      return result;
-    } catch (err) {
-      this.nextPromise = null;
-      this.done = true;
-      this.signal?.removeEventListener('abort', this.onAbort);
-      throw err;
-    } finally {
-      clearTimeout(timerId);
-      if (onAbortRace && this.signal) {
-        this.signal.removeEventListener('abort', onAbortRace);
-      }
-    }
   }
 
   async return(
     value?: TReturn | PromiseLike<TReturn>
   ): Promise<IteratorResult<T | Ping, TReturn>> {
-    const alreadyDone = this.done;
-    this.done = true;
-    this.nextPromise = null;
-    this.signal?.removeEventListener('abort', this.onAbort);
-
-    if (!alreadyDone && typeof this.iterator.return === 'function') {
-      return await this.iterator.return(value);
-    }
-
-    return { value: (await value) as TReturn, done: true };
+    this.dispose();
+    return { value: await value, done: true };
   }
 
   async throw(err?: unknown): Promise<IteratorResult<T | Ping, TReturn>> {
-    this.done = true;
-    this.nextPromise = null;
-    this.signal?.removeEventListener('abort', this.onAbort);
-
-    if (typeof this.iterator.throw === 'function') {
-      return await this.iterator.throw(err);
-    }
-
+    this.dispose();
     throw err;
   }
 }
