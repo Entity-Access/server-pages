@@ -6,7 +6,7 @@ export class Ping {
   }
 
   toJSON(): string {
-    return 'null';
+    return null;
   }
 }
 
