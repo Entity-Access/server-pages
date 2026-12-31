@@ -167,7 +167,7 @@ export class EventSourceResult extends Content {
         try {
             for await(const item of this.events) {
                 const text = `event: ${item.event ?? "message"}\ndata:${JSON.stringify(item.data)}\n\n`
-                write(text);
+                await write(text);
             }
         } finally {
             clearInterval(t);
